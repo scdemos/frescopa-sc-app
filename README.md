@@ -17,6 +17,7 @@ npm start            # serves this folder on http://localhost:4400/
 | `site` | `scdemos/demo-sc` | `<org>/<site>` of any site cloned from the base. Only the `scdemos` org is accepted. |
 | `tier` | `preview` | `live` reads published content. The Preview/Live button switches too. |
 | `locale` | `en` | The language folder to read from. |
+| `network` | `on` | `off` hides the network panel on wide screens. The *Network requests* checkbox top right does the same, and the browser remembers the choice. |
 
 Example: `https://scdemos.github.io/frescopa-sc-app/?site=scdemos/my-customer&tier=live`
 

@@ -469,11 +469,43 @@ th, td {
   color: var(--accent);
 }
 
-.panel {
+.panel,
+.network-toggle {
   display: none;
 }
 
 @media (width >= 900px) {
+  /* a strip at the top for the toggle, so it never sits over the device or the panel */
+  body {
+    padding-top: 64px;
+    box-sizing: border-box;
+  }
+
+  .network-toggle {
+    position: fixed;
+    top: 16px;
+    right: 20px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: #10101c;
+    border: 1px solid #23233a;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .network-toggle input {
+    accent-color: var(--accent);
+    margin: 0;
+  }
+
+  body.no-network .panel {
+    display: none;
+  }
+
   .panel {
     display: flex;
     flex-direction: column;

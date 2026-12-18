@@ -50,6 +50,7 @@ const DEFAULT_LABELS = {
   queryNote: 'Events that point at this location, from the events collection',
   online: 'Online',
   minRead: 'min',
+  network: 'Network requests',
   openPage: 'Open on the website',
   pagesNote: 'This site has no app profile, so this view is built from its page index',
   latest: 'Latest',
@@ -665,6 +666,8 @@ async function applyProfile(build) {
   });
   const tabs = (app.tabs || []).filter((t) => /^[a-z][a-z0-9-]*$/.test(t.id || '') && /^\/[a-z]{2}\/data\/app\/[a-z0-9-]+$/.test(t.screen || ''));
   TABS = tabs.length ? tabs : [{ id: 'home', icon: 'home', screen: `/${LANG}/data/app/home` }];
+  const networkLabel = document.getElementById('network-label');
+  if (networkLabel) networkLabel.textContent = LABELS.network;
   if (!profile) {
     const pageTabs = await pageMode(build);
     if (build !== builds) return false;
@@ -707,6 +710,21 @@ document.querySelector('.refresh').addEventListener('click', () => {
   buildTabs().then(route);
 });
 window.addEventListener('hashchange', route);
+
+/* the network panel: shown by default; ?network=off or the toggle hides it, and the choice is remembered */
+const networkToggle = document.getElementById('network-toggle');
+const NETWORK_KEY = 'sc-app-network';
+function showNetwork(on) {
+  document.body.classList.toggle('no-network', !on);
+  if (networkToggle) networkToggle.checked = on;
+}
+let networkPref = null;
+try { networkPref = window.localStorage.getItem(NETWORK_KEY); } catch { /* storage blocked */ }
+showNetwork(params.get('network') ? params.get('network') !== 'off' : networkPref !== 'off');
+networkToggle?.addEventListener('change', () => {
+  showNetwork(networkToggle.checked);
+  try { window.localStorage.setItem(NETWORK_KEY, networkToggle.checked ? 'on' : 'off'); } catch { /* storage blocked */ }
+});
 
 setTierButton();
 buildTabs().then(route);

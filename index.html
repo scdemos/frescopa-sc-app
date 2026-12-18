@@ -21,7 +21,8 @@
     <main id="view" tabindex="-1" aria-live="polite"></main>
     <nav class="tabs" aria-label="Main"></nav>
   </div>
-  <aside class="panel" aria-labelledby="panel-title">
+  <label class="network-toggle"><input type="checkbox" id="network-toggle" checked> <span id="network-label">Network requests</span></label>
+  <aside class="panel" id="network-panel" aria-labelledby="panel-title">
     <h1 id="panel-title">Live from Structured Content</h1>
     <p>Every screen, card and detail view is a Structured Content document from Experience Workspace.
       The website renders the same documents as server-side HTML. These are the requests the app makes:
