@@ -50,6 +50,9 @@ const DEFAULT_LABELS = {
   queryNote: 'Events that point at this location, from the events collection',
   online: 'Online',
   minRead: 'min',
+  openPage: 'Open on the website',
+  pagesNote: 'This site has no app profile, so this view is built from its page index',
+  latest: 'Latest',
 };
 let LABELS = { ...DEFAULT_LABELS };
 
@@ -122,10 +125,13 @@ async function tracked(url, kind, label) {
 
 let cache = new Map();
 
+// entries live at their page path (/en/offers/x); collections, screens and the profile under /en/data/
+const getEntryPathOk = (path) => /^\/[a-z]{2}\/[a-z0-9][a-z0-9-]*\/[a-z0-9/-]+$/.test(path || '');
+
 /** Fetch one SC document: `{ path, schema, title, data }` or null. */
 function getEntry(path) {
-  // entries live at their page path (/en/offers/x); collections, screens and the profile under /en/data/
-  if (!/^\/[a-z]{2}\/[a-z0-9][a-z0-9-]*\/[a-z0-9/-]+$/.test(path || '')) return Promise.resolve(null);
+  if (cache.has(path)) return cache.get(path); // also the page-mode entries, vetted when cached
+  if (!getEntryPathOk(path)) return Promise.resolve(null);
   if (!cache.has(path)) {
     cache.set(path, tracked(`${origin()}${path}.json`, 'SC', path)
       .then((json) => (json?.data ? {
@@ -138,6 +144,7 @@ function getEntry(path) {
 
 /** An entry, or the entries of a collection, as a list. */
 async function resolveSource(path) {
+  if (String(path).startsWith('pages:')) return (await cache.get(path))?.list || [];
   const entry = await getEntry(path);
   if (!entry) return [];
   if (entry.schema !== 'collection') return [entry];
@@ -262,14 +269,19 @@ function describe(entry) {
   }
 }
 
-const sourceNote = (path) => h(
-  'p',
-  { class: 'source' },
-  `${LABELS.poweredBy} `,
-  h('code', {}, path),
-  ' · ',
-  h('a', { href: editUrl(path), target: '_blank', rel: 'noopener' }, LABELS.edit),
-);
+const sourceNote = (path, entry) => {
+  if (entry?.synthetic) return h('p', { class: 'source' }, `${LABELS.pagesNote} `, h('code', {}, '/query-index.json'));
+  // pages are edited in the document editor, SC documents in the form editor
+  const href = entry?.schema === 'page' ? `https://da.live/edit#/${ORG}/${SITE}${path}` : editUrl(path);
+  return h(
+    'p',
+    { class: 'source' },
+    `${LABELS.poweredBy} `,
+    h('code', {}, path),
+    ' · ',
+    h('a', { href, target: '_blank', rel: 'noopener' }, LABELS.edit),
+  );
+};
 
 /** An authored call to action; site paths open on the website. */
 function cta(link, primary = true) {
@@ -499,7 +511,7 @@ async function renderScreen(tab) {
     screen.data.greeting ? h('p', { class: 'greeting' }, screen.data.greeting) : null,
     h('h1', { class: 'screen-title' }, screen.data.title),
     ...sections,
-    sourceNote(path),
+    sourceNote(path, screen),
   ];
 }
 
@@ -510,7 +522,7 @@ async function renderEntry(path) {
   return [
     h('button', { type: 'button', class: 'back', onclick: () => window.history.back() }, `‹ ${LABELS.back}`),
     ...(await detail(entry)),
-    sourceNote(path),
+    sourceNote(path, entry),
   ];
 }
 
@@ -537,6 +549,86 @@ const FONT = /^[a-z0-9 '-]{1,60}$/i;
 
 // font stylesheets the app will load: the site's own fonts.css or these providers
 const FONT_HOSTS = ['fonts.googleapis.com', 'use.typekit.net', 'fonts.bunny.net'];
+
+/* ---------- page mode: sites without Structured Content ---------- */
+
+// folders that hold site plumbing, not content worth a tab
+const SKIP_FOLDERS = new Set(['data', 'fragments', 'nav', 'footer', 'drafts', 'search', 'library', 'docs', 'tools', 'archive']);
+const PAGE_TABS = 4;
+const MORE = 'more';
+const titleCase = (s) => s.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+
+/**
+ * A site with no profile (no SC) still works: tabs and cards come from its page index,
+ * and each page opens in the app with a link to the website. The screens and entries
+ * are put in the cache, so the rest of the app reads them like SC documents.
+ */
+async function pageMode(build) {
+  // the index answers 1000 rows at most per request
+  const rows = [];
+  for (let offset = 0; offset < 10000; offset += 1000) {
+    // eslint-disable-next-line no-await-in-loop
+    const index = await tracked(`${origin()}/query-index.json?offset=${offset}&limit=1000`, 'index', '/query-index.json');
+    if (build !== builds) return [];
+    // a failed read shows the shell's error rather than tabs missing some of the pages
+    if (!Array.isArray(index?.data)) return [];
+    rows.push(...index.data);
+    if (!index.data.length || rows.length >= (index.total || 0)) break;
+  }
+  const prefix = `/${LANG}/`;
+  const folders = new Map();
+  rows.forEach((row) => {
+    const path = String(row.path || '').replace(/\/$/, '');
+    const parts = path.startsWith(prefix) ? path.slice(prefix.length).split('/') : [];
+    // pages right under the locale (/en/about) go in a group of their own
+    const [folder, slug] = parts.length === 1 ? [MORE, parts[0]] : parts;
+    if (!slug || SKIP_FOLDERS.has(folder) || !/^[a-z0-9-]+$/.test(folder)) return;
+    if (/noindex/i.test(String(row.robots || ''))) return;
+    if (!/^\/[a-z]{2}(\/[a-z0-9-]+)+$/.test(path)) return;
+    const image = row.image && !/default-meta-image/.test(row.image) ? { src: row.image, alt: '' } : null;
+    const entry = {
+      path,
+      schema: 'page',
+      title: row.title,
+      data: {
+        title: row.title || titleCase(slug),
+        summary: row.description,
+        eyebrow: folder === MORE ? '' : titleCase(folder),
+        image,
+        cta: { label: LABELS.openPage, url: path },
+      },
+    };
+    cache.set(path, Promise.resolve(entry));
+    if (!folders.has(folder)) folders.set(folder, []);
+    folders.get(folder).push(entry);
+  });
+  // folders with a few pages make tabs; a small site gets its folders whatever their size
+  const sorted = [...folders.entries()].sort((a, b) => b[1].length - a[1].length);
+  const big = sorted.filter(([, list]) => list.length >= 3);
+  const top = (big.length ? big : sorted).slice(0, PAGE_TABS);
+  // synthetic screen paths: home, and one per folder under a separate prefix
+  const screen = (id, title, sections) => {
+    const path = `/${LANG}/data/app/${id}`;
+    cache.set(path, Promise.resolve({
+      path, schema: 'screen', synthetic: true, title, data: { title, sections },
+    }));
+    return path;
+  };
+  top.forEach(([folder, list]) => cache.set(`pages:${folder}`, Promise.resolve({ schema: 'collection', list })));
+  const icons = ['star', 'book', 'pin', 'bag'];
+  return [
+    {
+      id: 'home',
+      icon: 'home',
+      screen: screen('home', LABELS.latest, top.map(([folder]) => ({ component: 'carousel', title: titleCase(folder), source: `pages:${folder}`, limit: 6 }))),
+    },
+    ...top.map(([folder], i) => ({
+      id: `pages-${folder}`,
+      icon: icons[i % icons.length],
+      screen: screen(`pages-${folder}`, titleCase(folder), [{ component: 'list', source: `pages:${folder}` }]),
+    })),
+  ];
+}
 
 /** Brand the shell from the site profile: name, colours, font, labels and tabs. */
 async function applyProfile(build) {
@@ -573,6 +665,11 @@ async function applyProfile(build) {
   });
   const tabs = (app.tabs || []).filter((t) => /^[a-z][a-z0-9-]*$/.test(t.id || '') && /^\/[a-z]{2}\/data\/app\/[a-z0-9-]+$/.test(t.screen || ''));
   TABS = tabs.length ? tabs : [{ id: 'home', icon: 'home', screen: `/${LANG}/data/app/home` }];
+  if (!profile) {
+    const pageTabs = await pageMode(build);
+    if (build !== builds) return false;
+    if (pageTabs.length) TABS = pageTabs;
+  }
   return true;
 }
 
