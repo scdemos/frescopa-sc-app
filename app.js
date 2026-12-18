@@ -18,7 +18,9 @@ const params = new URLSearchParams(window.location.search);
 const DEFAULT_SITE = 'scdemos/demo-sc';
 // only demo orgs: a ?site link can't point the app at someone else's content and styles
 const ORGS = ['scdemos'];
-const requested = /^([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(params.get('site') || '');
+// a bare ?site=sc-clone-test means scdemos/sc-clone-test, as in frescopa-app
+const siteParam = params.get('site') || '';
+const requested = /^([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(/^[a-z0-9-]+$/.test(siteParam) ? `${ORGS[0]}/${siteParam}` : siteParam);
 const [ORG, SITE] = (requested && ORGS.includes(requested[1]) ? requested[0] : DEFAULT_SITE).split('/');
 const LANG = /^[a-z]{2}$/.test(params.get('locale') || '') ? params.get('locale') : 'en';
 const PROFILE_PATH = `/${LANG}/data/site`;
