@@ -354,6 +354,7 @@ const COMPONENTS = {
       h('span', { class: 'kicker' }, `${u.category} · ${fmtDate(u.date)}`),
       h('strong', {}, u.title),
       h('p', {}, u.text),
+      cta(u.link, false),
     )));
   },
 };
@@ -385,7 +386,7 @@ const DETAILS = {
         'section',
         {},
         h('h2', {}, d.highlights.title),
-        h('div', { class: 'features' }, d.highlights.items.map((i) => h('article', {}, h('strong', {}, i.title), h('p', {}, i.text)))),
+        h('div', { class: 'features' }, d.highlights.items.map((i) => h('article', {}, h('strong', {}, i.title), h('p', {}, i.text), cta(i.link, false)))),
       ) : null,
       d.comparison ? h('section', {}, h('h2', {}, d.comparison.title), table(d.comparison.columns, d.comparison.rows, d.comparison.caption)) : null,
       d.faqs?.length ? h('section', { class: 'faq' }, d.faqs.map((q) => h('details', {}, h('summary', {}, q.question), richText(q.answer)))) : null,
@@ -508,12 +509,14 @@ function setTierButton() {
 }
 
 document.querySelector('.tier').addEventListener('click', () => {
+  generation += 1; // drop any render still waiting on the old tier
   tier = tier === 'live' ? 'preview' : 'live';
   cache = new Map();
   setTierButton();
   buildTabs().then(route);
 });
 document.querySelector('.refresh').addEventListener('click', () => {
+  generation += 1;
   cache = new Map();
   requestList?.replaceChildren();
   buildTabs().then(route);
