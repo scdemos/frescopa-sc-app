@@ -1,5 +1,5 @@
 /*
- * Frescopa app: a thin native-style shell over Structured Content.
+ * Structured Content app: a thin native-style shell over one site's Structured Content.
  *
  * - Tabs are SC documents of schema `screen` (/en/data/app/<tab>). Each section names a
  *   component this app knows and points at an entry or a collection.
@@ -9,17 +9,29 @@
  * - Reverse lookups ("events at this house") use the Structured Content query index.
  */
 
-const ORG = 'scdemos';
-const SITE = 'demo-sc';
-const LANG = 'en';
-const TABS = [
-  { id: 'home', icon: '⌂' },
-  { id: 'offers', icon: '✦' },
-  { id: 'events', icon: '◷' },
-  { id: 'houses', icon: '⌖' },
-  { id: 'circle', icon: '◎' },
+/*
+ * Which site: ?site=<org>/<site> (and ?locale=<xx>), so one hosted app can show any clone of the
+ * Structured Content base. Everything brand-specific comes from that site's profile document,
+ * /<locale>/data/site: name, colours, font, tabs, labels, currency and features.
+ */
+const params = new URLSearchParams(window.location.search);
+const DEFAULT_SITE = 'scdemos/demo-sc';
+// only demo orgs: a ?site link can't point the app at someone else's content and styles
+const ORGS = ['scdemos'];
+const requested = /^([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(params.get('site') || '');
+const [ORG, SITE] = (requested && ORGS.includes(requested[1]) ? requested[0] : DEFAULT_SITE).split('/');
+const LANG = /^[a-z]{2}$/.test(params.get('locale') || '') ? params.get('locale') : 'en';
+const PROFILE_PATH = `/${LANG}/data/site`;
+const ICONS = {
+  home: '⌂', star: '✦', clock: '◷', pin: '⌖', circle: '◎', bed: '▭', plate: '◍', spa: '❋', bag: '◰', book: '❑',
+};
+// used when a site has no profile yet
+let TABS = [
+  { id: 'home', icon: 'home', screen: `/${LANG}/data/app/home` },
 ];
-const LABELS = {
+let PROFILE = {};
+let builds = 0; // buildTabs runs: a newer one wins
+const DEFAULT_LABELS = {
   edit: 'Edit in Experience Workspace',
   poweredBy: 'This view is the document',
   loading: 'Loading…',
@@ -36,9 +48,11 @@ const LABELS = {
   perMonth: '/mo',
   free: 'Free',
   queryNote: 'Found with the Structured Content query index',
+  online: 'Online',
+  minRead: 'min',
 };
+let LABELS = { ...DEFAULT_LABELS };
 
-const params = new URLSearchParams(window.location.search);
 let tier = params.get('tier') === 'live' ? 'live' : 'preview';
 const origin = () => `https://main--${SITE}--${ORG}.aem.${tier === 'live' ? 'live' : 'page'}`;
 const queryUrl = () => `https://sc-api.aem.services/${tier}/${ORG}/${SITE}/query.json`;
@@ -111,8 +125,8 @@ let cache = new Map();
 
 /** Fetch one SC document: `{ path, schema, title, data }` or null. */
 function getEntry(path) {
-  // entries live at their page path (/en/offers/x); collections and screens under /en/data/
-  if (!/^\/[a-z]{2}\/(data|houses|events|offers|stories)\/[a-z0-9/-]+$/.test(path || '')) return Promise.resolve(null);
+  // entries live at their page path (/en/offers/x); collections, screens and the profile under /en/data/
+  if (!/^\/[a-z]{2}\/[a-z0-9][a-z0-9-]*\/[a-z0-9/-]+$/.test(path || '')) return Promise.resolve(null);
   if (!cache.has(path)) {
     cache.set(path, tracked(`${origin()}${path}.json`, 'SC', path)
       .then((json) => (json?.data ? {
@@ -184,11 +198,11 @@ function h(tag, attrs = {}, ...children) {
 const SAFE_TAGS = new Set(['P', 'H2', 'H3', 'H4', 'UL', 'OL', 'LI', 'STRONG', 'EM', 'A', 'BLOCKQUOTE', 'BR']);
 const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'FORM', 'TEMPLATE', 'SVG', 'MATH']);
 
-/** Absolute http(s) URL for a CMS link, or '' when the scheme is anything else. */
+/** Absolute http(s), tel: or mailto: URL for a CMS link, or '' when the scheme is anything else. */
 function safeHref(value) {
   try {
     const url = new URL(value, origin());
-    return ['https:', 'http:'].includes(url.protocol) ? url.href : '';
+    return ['https:', 'http:', 'tel:', 'mailto:'].includes(url.protocol) ? url.href : '';
   } catch {
     return '';
   }
@@ -229,21 +243,41 @@ function richText(html) {
 }
 
 const entryLink = (entry) => `#/e${entry.path}`;
-const fmtDate = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString(LANG, { weekday: 'short', month: 'short', day: 'numeric' }) : '');
+const locale = () => PROFILE.locale || LANG;
+const fmtDate = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString(locale(), { weekday: 'short', month: 'short', day: 'numeric' }) : '');
 const fmtTime = (t) => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(t || '');
-  return m ? new Date(2000, 0, 1, +m[1], +m[2]).toLocaleTimeString(LANG, { hour: 'numeric', minute: '2-digit' }) : t || '';
+  return m ? new Date(2000, 0, 1, +m[1], +m[2]).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' }) : t || '';
 };
+
+/** A price in the site's currency, like $9 or 9 €. */
+function money(amount, currency) {
+  try {
+    return new Intl.NumberFormat(locale(), { style: 'currency', currency: currency || PROFILE.currency || 'USD', maximumFractionDigits: 0 }).format(amount);
+  } catch {
+    return String(amount);
+  }
+}
+
+/** The brand's name for a schema, like House for location. */
+const typeLabel = (schema) => (PROFILE.types || []).find((t) => t.id === schema)?.label || '';
+const place = (d) => [d.city, [d.state, d.postcode].filter(Boolean).join(' '), d.country].filter(Boolean).join(', ');
 
 /** One line that sums up any entry, for cards and rows. */
 function describe(entry) {
   const d = entry.data;
   switch (entry.schema) {
     case 'offer': return { kicker: d.badge?.label || d.audience?.[0], title: d.title, text: d.summary, meta: d.price?.label };
-    case 'event': return { kicker: `${fmtDate(d.date)} · ${fmtTime(d.time)}`, title: d.title, text: d.summary, meta: d.online ? 'Online' : d.price };
-    case 'story': return { kicker: d.category, title: d.title, text: d.teaser, meta: d.readingTime ? `${d.readingTime} min` : '' };
-    case 'house': return { kicker: `${d.neighbourhood} · ${d.city}`, title: d.name, text: d.street, meta: d.hours };
-    default: return { title: entry.title };
+    case 'event': return { kicker: `${fmtDate(d.date)} · ${fmtTime(d.time)}`, title: d.title, text: d.summary, meta: d.online ? LABELS.online : d.price };
+    case 'story': return { kicker: d.category, title: d.title, text: d.teaser, meta: d.readingTime ? `${d.readingTime} ${LABELS.minRead}` : '' };
+    case 'location':
+    case 'house': return { kicker: [d.neighbourhood, d.city].filter(Boolean).join(' · '), title: d.name, text: d.street, meta: d.hours };
+    default: return {
+      kicker: d.eyebrow || d.category || typeLabel(entry.schema),
+      title: d.title || d.name || entry.title,
+      text: d.summary || d.teaser || d.intro,
+      meta: d.price?.label || '',
+    };
   }
 }
 
@@ -334,7 +368,7 @@ const COMPONENTS = {
       { class: `tier-card${t.badge ? ' featured' : ''}` },
       t.badge ? h('span', { class: 'badge' }, t.badge) : null,
       h('h3', {}, t.name),
-      h('p', { class: 'price' }, t.price?.monthly ? `$${t.price.monthly}${LABELS.perMonth}` : LABELS.free),
+      h('p', { class: 'price' }, t.price?.monthly ? `${money(t.price.monthly, t.price.currency)}${LABELS.perMonth}` : LABELS.free),
       h('p', {}, t.summary),
       h('ul', {}, (t.perks || []).map((p) => h('li', {}, p))),
     )));
@@ -397,7 +431,8 @@ const DETAILS = {
   },
   async event(e) {
     const d = e.data;
-    const house = d.house ? await getEntry(d.house) : null;
+    const ref = d.location || d.house;
+    const venue = ref ? await getEntry(ref) : null;
     return [
       header(e),
       h('p', { class: 'actions' }, cta(d.cta)),
@@ -407,7 +442,7 @@ const DETAILS = {
         h('dt', {}, LABELS.when),
         h('dd', {}, `${fmtDate(d.date)} · ${fmtTime(d.time)}${d.endTime ? `–${fmtTime(d.endTime)}` : ''}`),
         h('dt', {}, LABELS.where),
-        h('dd', {}, house ? h('a', { href: entryLink(house) }, `${house.data.name}, ${house.data.city}`) : 'Online'),
+        h('dd', {}, venue ? h('a', { href: entryLink(venue) }, `${venue.data.name}, ${venue.data.city}`) : LABELS.online),
       ),
       d.details ? richText(d.details) : null,
       d.agenda?.length ? h('section', {}, h('h2', {}, LABELS.agenda), h('ol', { class: 'updates' }, d.agenda.map((a) => h('li', {}, h('span', { class: 'kicker' }, fmtTime(a.time)), h('strong', {}, a.title), h('p', {}, a.text))))) : null,
@@ -419,42 +454,59 @@ const DETAILS = {
     const d = e.data;
     return [
       img(e, d.image) ? h('img', { class: 'cover', src: img(e, d.image, 1200), alt: d.image.alt || '' }) : null,
-      h('p', { class: 'kicker' }, `${d.category} · ${d.readingTime || ''} min`),
+      h('p', { class: 'kicker' }, [d.category, d.readingTime ? `${d.readingTime} ${LABELS.minRead}` : ''].filter(Boolean).join(' · ')),
       h('h1', {}, d.title),
       h('p', { class: 'byline' }, [d.author?.name, fmtDate(d.date)].filter(Boolean).join(' · ')),
       richText(d.body),
       h('p', { class: 'actions' }, cta(d.cta)),
     ];
   },
-  async house(e) {
+  async location(e) {
     const d = e.data;
-    // reverse lookup: which events point at this house?
-    const events = await query(`schemaName:event house:"${e.path}"`);
+    // reverse lookup: which events point at this location?
+    const events = PROFILE.features?.events === false ? [] : await query(`schemaName:event location:"${e.path}"`);
+    const src = img(e, d.image, 1200);
     return [
-      h('p', { class: 'kicker' }, `${d.neighbourhood} · ${d.city}`),
+      src ? h('img', { class: 'cover', src, alt: d.image.alt || '' }) : null,
+      h('p', { class: 'kicker' }, [d.neighbourhood, d.city].filter(Boolean).join(' · ')),
       h('h1', {}, d.name),
-      h('p', {}, `${d.street}, ${d.city}, ${d.state} ${d.postcode}`),
-      h('p', {}, d.hours),
+      h('p', {}, [d.street, place(d)].filter(Boolean).join(', ')),
+      d.hours ? h('p', {}, d.hours) : null,
+      d.summary ? h('p', {}, d.summary) : null,
+      h('p', { class: 'actions' }, cta(d.booking), d.phone ? cta({ label: d.phone, url: `tel:${d.phone.replace(/[^+\d]/g, '')}` }, false) : null),
       h('ul', { class: 'chips' }, (d.services || []).map((s) => h('li', {}, s))),
       d.geo ? h('p', {}, h('a', { href: `https://www.google.com/maps/search/?api=1&query=${d.geo.latitude},${d.geo.longitude}`, target: '_blank', rel: 'noopener' }, LABELS.directions)) : null,
-      h('h2', {}, LABELS.whatsOn),
-      events.length ? COMPONENTS.list(events.sort((a, b) => a.data.date.localeCompare(b.data.date))) : h('p', {}, LABELS.nothingOn),
-      h('p', { class: 'source' }, LABELS.queryNote),
+      ...(PROFILE.features?.events === false ? [] : [
+        h('h2', {}, LABELS.whatsOn),
+        events.length ? COMPONENTS.list(events.sort((a, b) => String(a.data.date).localeCompare(String(b.data.date)))) : h('p', {}, LABELS.nothingOn),
+        h('p', { class: 'source' }, LABELS.queryNote),
+      ]),
+    ];
+  },
+  /** Any other type: header, its long text and call to action, so new types work without code. */
+  async generic(e) {
+    const d = e.data;
+    const long = ['body', 'details', 'description', 'text'].map((k) => d[k]).find((v) => typeof v === 'string');
+    return [
+      header(e),
+      h('p', { class: 'actions' }, cta(d.cta) || cta(d.booking), cta(d.secondaryCta, false)),
+      long ? richText(long) : null,
     ];
   },
 };
+DETAILS.house = DETAILS.location;
 
 /* ---------- router ---------- */
 
 const view = document.getElementById('view');
 
-async function renderScreen(id) {
-  const path = `/${LANG}/data/app/${id}`;
+async function renderScreen(tab) {
+  const path = tab.screen;
   const screen = await getEntry(path);
   if (!screen) return [h('p', {}, LABELS.error)];
   const sections = await Promise.all((screen.data.sections || []).map(async (s) => {
     const component = COMPONENTS[s.component];
-    if (!component) return null;
+    if (!component || (s.component === 'tiers' && PROFILE.features?.loyalty === false)) return null;
     const entries = await resolveSource(s.source);
     const list = s.limit && !['updates'].includes(s.component) ? entries.slice(0, s.limit) : entries;
     const body = component(list, s.limit);
@@ -470,10 +522,11 @@ async function renderScreen(id) {
 
 async function renderEntry(path) {
   const entry = await getEntry(path);
-  if (!entry || !DETAILS[entry.schema]) return [h('p', {}, LABELS.error)];
+  if (!entry) return [h('p', {}, LABELS.error)];
+  const detail = DETAILS[entry.schema] || DETAILS.generic;
   return [
     h('button', { type: 'button', class: 'back', onclick: () => window.history.back() }, `‹ ${LABELS.back}`),
-    ...(await DETAILS[entry.schema](entry)),
+    ...(await detail(entry)),
     sourceNote(path),
   ];
 }
@@ -483,26 +536,76 @@ let generation = 0;
 async function route() {
   generation += 1;
   const mine = generation;
-  const hash = window.location.hash.slice(1) || '/home';
+  const hash = window.location.hash.slice(1);
   const isEntry = hash.startsWith('/e/');
-  const tab = isEntry ? null : hash.slice(1);
-  document.querySelectorAll('.tabs a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.tab === tab));
+  // the tab in the hash, or the first tab when the hash names none this site has
+  const tab = isEntry ? null : (TABS.find((t) => `/${t.id}` === hash) || TABS[0]);
+  document.querySelectorAll('.tabs a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.tab === tab?.id));
   view.replaceChildren(h('p', { class: 'loading' }, LABELS.loading));
-  const nodes = isEntry ? await renderEntry(hash.slice(2)) : await renderScreen(TABS.some((t) => t.id === tab) ? tab : 'home');
+  const nodes = isEntry ? await renderEntry(hash.slice(2)) : await renderScreen(tab);
   if (mine !== generation) return; // a newer navigation, refresh or tier switch won
   view.replaceChildren(...nodes.filter(Boolean));
   view.scrollTop = 0;
   view.focus({ preventScroll: true });
 }
 
+const HEX = /^#[0-9a-f]{6}$/i;
+const FONT = /^[a-z0-9 '-]{1,60}$/i;
+
+// font stylesheets the app will load: the site's own fonts.css or these providers
+const FONT_HOSTS = ['fonts.googleapis.com', 'use.typekit.net', 'fonts.bunny.net'];
+
+/** Brand the shell from the site profile: name, colours, font, labels and tabs. */
+async function applyProfile(build) {
+  const profile = await getEntry(PROFILE_PATH);
+  if (build !== builds) return false; // a newer tier switch or refresh is loading its own profile
+  PROFILE = profile?.data || {};
+  const app = PROFILE.app || {};
+  const name = app.name || PROFILE.brand?.name || SITE;
+  document.title = name;
+  document.querySelector('.brand').textContent = name;
+  const root = document.documentElement.style;
+  const theme = app.theme || {};
+  [['accent', '--accent'], ['highlight', '--highlight'], ['background', '--bg'], ['surface', '--surface'], ['text', '--text'], ['muted', '--muted']]
+    .forEach(([key, prop]) => (HEX.test(theme[key] || '') ? root.setProperty(prop, theme[key]) : root.removeProperty(prop)));
+  if (HEX.test(theme.background || '')) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.background);
+  const family = FONT.test(app.font?.family || '') ? app.font.family : '';
+  if (family) root.setProperty('--font', `'${family}', 'Helvetica Neue', arial, sans-serif`);
+  else root.removeProperty('--font');
+  // the site's own fonts.css unless the profile names another https stylesheet
+  let fontUrl = `${origin()}/styles/fonts.css`;
+  try {
+    const url = new URL(app.font?.url || '');
+    if (url.protocol === 'https:' && FONT_HOSTS.includes(url.hostname)) fontUrl = url.href;
+  } catch { /* keep the site's own fonts */ }
+  let link = document.getElementById('brand-font');
+  if (!link) {
+    link = h('link', { id: 'brand-font', rel: 'stylesheet' });
+    document.head.append(link);
+  }
+  if (link.getAttribute('href') !== fontUrl) link.setAttribute('href', fontUrl);
+  LABELS = { ...DEFAULT_LABELS };
+  (app.labels || []).forEach(({ key, text }) => {
+    if (Object.hasOwn(DEFAULT_LABELS, key) && typeof text === 'string' && text) LABELS[key] = text;
+  });
+  const tabs = (app.tabs || []).filter((t) => /^[a-z][a-z0-9-]*$/.test(t.id || '') && /^\/[a-z]{2}\/data\/app\/[a-z0-9-]+$/.test(t.screen || ''));
+  TABS = tabs.length ? tabs : [{ id: 'home', icon: 'home', screen: `/${LANG}/data/app/home` }];
+  return true;
+}
+
+
 async function buildTabs() {
+  builds += 1;
+  const build = builds;
+  if (!await applyProfile(build)) return;
   const nav = document.querySelector('.tabs');
-  const screens = await Promise.all(TABS.map((t) => getEntry(`/${LANG}/data/app/${t.id}`)));
+  const screens = await Promise.all(TABS.map((t) => (t.label ? null : getEntry(t.screen))));
+  if (build !== builds) return;
   nav.replaceChildren(...TABS.map((t, i) => h(
     'a',
     { href: `#/${t.id}`, 'data-tab': t.id },
-    h('span', { 'aria-hidden': 'true' }, t.icon),
-    screens[i]?.data.title || t.id,
+    h('span', { 'aria-hidden': 'true' }, ICONS[t.icon] || ICONS.circle),
+    t.label || screens[i]?.data.title || t.id,
   )));
 }
 

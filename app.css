@@ -1,5 +1,3 @@
-@import url('https://main--demo-sc--scdemos.aem.live/styles/fonts.css');
-
 :root {
   --bg: #0b0b14;
   --surface: #161625;
@@ -7,7 +5,7 @@
   --text: #f4f2ee;
   --muted: #a9a6b8;
   --accent: #f0855a;
-  --violet: #7b61ff;
+  --highlight: #7b61ff;
   --radius: 18px;
   --font: montserrat, 'Helvetica Neue', arial, sans-serif;
 
@@ -21,7 +19,7 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: radial-gradient(1200px 600px at 80% -10%, #2a2160 0%, transparent 60%), #06060c;
+  background: radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--highlight) 40%, #06060c) 0%, transparent 60%), #06060c;
   color: var(--text);
   font: 15px/1.5 var(--font);
   display: flex;
