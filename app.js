@@ -4,7 +4,8 @@
  * - Tabs are SC documents of schema `screen` (/en/data/app/<tab>). Each section names a
  *   component this app knows and points at an entry or a collection.
  * - Detail views render entries (offer, event, story, house) from the same JSON the
- *   website renders through JSON2HTML.
+ *   website renders through JSON2HTML, at the same path: /en/offers/x is the page and
+ *   /en/offers/x.json the entry.
  * - Reverse lookups ("events at this house") use the Structured Content query index.
  */
 
@@ -110,7 +111,8 @@ let cache = new Map();
 
 /** Fetch one SC document: `{ path, schema, title, data }` or null. */
 function getEntry(path) {
-  if (!/^\/[a-z]{2}\/data\/[a-z0-9/-]+$/.test(path || '')) return Promise.resolve(null);
+  // entries live at their page path (/en/offers/x); collections and screens under /en/data/
+  if (!/^\/[a-z]{2}\/(data|houses|events|offers|stories)\/[a-z0-9/-]+$/.test(path || '')) return Promise.resolve(null);
   if (!cache.has(path)) {
     cache.set(path, tracked(`${origin()}${path}.json`, 'SC', path)
       .then((json) => (json?.data ? {

@@ -15,8 +15,8 @@ content instead of preview, or use the Preview/Live button.
 | In the app | Structured Content document |
 |---|---|
 | Tabs and their sections | `screen` documents at `/en/data/app/{home,offers,events,houses,circle}` |
-| Hero, carousel and list cards | entries and collections under `/en/data/` |
-| Offer, event, story and house screens | the entry itself, e.g. `/en/data/offers/member-week` |
+| Hero, carousel and list cards | entries (`/en/offers/…`, `/en/events/…`) and collections under `/en/data/collections/` |
+| Offer, event, story and house screens | the entry itself, e.g. `/en/offers/member-week` (the website renders the same entry at that path) |
 | "What's on here" on a house | the SC query index (GraphQL): `schemaName:event house:"<house path>"` |
 | Circle tiers, FAQ, What's new | `/en/data/membership`, `/en/data/support-faq`, `/en/data/whats-new` |
 
