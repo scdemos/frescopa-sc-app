@@ -47,7 +47,7 @@ const DEFAULT_LABELS = {
   directions: 'Get directions',
   perMonth: '/mo',
   free: 'Free',
-  queryNote: 'Found with the Structured Content query index',
+  queryNote: 'Events that point at this location, from the events collection',
   online: 'Online',
   minRead: 'min',
 };
@@ -55,7 +55,6 @@ let LABELS = { ...DEFAULT_LABELS };
 
 let tier = params.get('tier') === 'live' ? 'live' : 'preview';
 const origin = () => `https://main--${SITE}--${ORG}.aem.${tier === 'live' ? 'live' : 'page'}`;
-const queryUrl = () => `https://sc-api.aem.services/${tier}/${ORG}/${SITE}/query.json`;
 const editUrl = (path) => `https://da.live/form#/${ORG}/${SITE}${path}`;
 
 /* ---------- network panel ---------- */
@@ -144,24 +143,6 @@ async function resolveSource(path) {
   if (entry.schema !== 'collection') return [entry];
   const items = await Promise.all((entry.data.items || []).map(getEntry));
   return items.filter(Boolean);
-}
-
-/** Query the SC index with GraphQL; returns `[{ path, metadata, data }]`. */
-async function query(q, limit = 20) {
-  const gql = `{ results(q: ${JSON.stringify(q)}, limit: ${limit}) { data { path metadata data } } }`;
-  try {
-    const json = await tracked(`${queryUrl()}?q=${encodeURIComponent(gql)}`, 'GraphQL', `query.json · ${q}`);
-    if (!json) return [];
-    const rows = json.data?.results?.data || json.results?.data || json.data || [];
-    return rows.map((r) => ({
-      path: r.path.startsWith('/') ? r.path : `/${r.path}`,
-      schema: r.metadata?.schemaName,
-      title: r.metadata?.title,
-      data: r.data,
-    }));
-  } catch {
-    return [];
-  }
 }
 
 /** `./media_x.jpg#width=..` relative to the entry → optimized absolute URL. */
@@ -463,8 +444,10 @@ const DETAILS = {
   },
   async location(e) {
     const d = e.data;
-    // reverse lookup: which events point at this location?
-    const events = PROFILE.features?.events === false ? [] : await query(`schemaName:event location:"${e.path}"`);
+    // reverse lookup: the events in the events collection that point at this location
+    const events = PROFILE.features?.events === false ? []
+      : (await resolveSource(`/${LANG}/data/collections/events`))
+        .filter((ev) => ev.schema === 'event' && ev.data.location === e.path);
     const src = img(e, d.image, 1200);
     return [
       src ? h('img', { class: 'cover', src, alt: d.image.alt || '' }) : null,

@@ -39,7 +39,7 @@ a `source` (an entry or a collection) and an optional `limit`. Reorder or change
 Experience Workspace SC editor and reload the app. Every view links to the document behind it,
 and the request panel (screens 900px and wider) shows every call and the JSON that came back.
 
-Data comes from `https://main--<site>--<org>.aem.{page|live}/<path>.json` and
-`https://sc-api.aem.services/{preview|live}/<org>/<site>/query.json`. Both allow cross-origin
-reads. Rich text goes through an allowlist sanitizer; profile colours must be hex values and
+Data comes from `https://main--<site>--<org>.aem.{page|live}/<path>.json`, which allows
+cross-origin reads. A location's "What's on" list is the events collection filtered by the
+event's `location` reference, the same way the website does it. Rich text goes through an allowlist sanitizer; profile colours must be hex values and
 font stylesheets come from the site itself or Google Fonts, Typekit or Bunny Fonts.
