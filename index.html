@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b14">
+  <meta name="robots" content="noindex">
+  <title>Frescopa</title>
+  <link rel="stylesheet" href="./app.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="device">
+    <header class="bar">
+      <a class="brand" href="#/home">Frescopa</a>
+      <div class="bar-actions">
+        <button type="button" class="tier" aria-label="Switch content tier"></button>
+        <button type="button" class="refresh" aria-label="Reload content">&#x21bb;</button>
+      </div>
+    </header>
+    <main id="view" tabindex="-1" aria-live="polite"></main>
+    <nav class="tabs" aria-label="Main"></nav>
+  </div>
+  <aside class="panel" aria-labelledby="panel-title">
+    <h1 id="panel-title">Live from Structured Content</h1>
+    <p>Every screen, card and detail view is a Structured Content document from Experience Workspace.
+      The website renders the same documents as server-side HTML. These are the requests the app makes:
+      <strong id="request-count">0</strong> so far.</p>
+    <ol id="requests"></ol>
+  </aside>
+</body>
+</html>

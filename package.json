@@ -1,0 +1,8 @@
+{
+  "name": "frescopa-sc-app",
+  "private": true,
+  "description": "Frescopa app driven by Structured Content from Experience Workspace (scdemos/demo-sc)",
+  "scripts": {
+    "start": "python3 -m http.server 4400 --bind 127.0.0.1"
+  }
+}
