@@ -604,9 +604,11 @@ async function route({ live = false } = {}) {
   generation += 1;
   const mine = generation;
   const hash = window.location.hash.slice(1);
-  const isEntry = hash.startsWith('/e/');
+  // an entry link to a tab's screen document (the editor links by document path) shows that tab
+  const screenTab = hash.startsWith('/e/') ? TABS.find((t) => `/e${t.screen}` === hash) : null;
+  const isEntry = hash.startsWith('/e/') && !screenTab;
   // the tab in the hash, or the first tab when the hash names none this site has
-  const tab = isEntry ? null : (TABS.find((t) => `/${t.id}` === hash) || TABS[0]);
+  const tab = isEntry ? null : (screenTab || TABS.find((t) => `/${t.id}` === hash) || TABS[0]);
   document.querySelectorAll('.tabs a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.tab === tab?.id));
   if (!live) view.replaceChildren(h('p', { class: 'loading' }, LABELS.loading));
   const nodes = isEntry ? await renderEntry(hash.slice(2)) : await renderScreen(tab);
