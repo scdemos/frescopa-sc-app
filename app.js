@@ -61,7 +61,8 @@ let LABELS = { ...DEFAULT_LABELS };
 
 let tier = params.get('tier') === 'live' ? 'live' : 'preview';
 const origin = () => `https://main--${SITE}--${ORG}.aem.${tier === 'live' ? 'live' : 'page'}`;
-const editUrl = (path) => `https://da.live/form#/${ORG}/${SITE}${path}`;
+// Structured content opens in the live preview branch of the editor until it ships on da.live.
+const editUrl = (path) => `https://sclive--da-live--adobe.aem.live/form?nx=sclive#/${ORG}/${SITE}${path}`;
 
 /* ---------- network panel ---------- */
 
@@ -798,6 +799,7 @@ window.addEventListener('hashchange', () => route());
 const PREVIEW_SDK = 'https://sclive--da-nx--adobe.aem.live/nx/public/sc-preview/v1/index.js';
 const PREVIEW_HOSTS = [
   'https://da.live',
+  /^https:\/\/[a-z0-9-]+--da-live--adobe\.aem\.(page|live)$/, // editor branch previews
   /^https:\/\/[a-z0-9-]+--aem-apps--adobe-rnd\.aem\.(page|live)$/, // the live preview extension
 ];
 

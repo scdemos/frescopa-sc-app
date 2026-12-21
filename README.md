@@ -53,7 +53,10 @@ document being edited, unsaved changes included: on its own screen and in every 
 tabs, colours and labels. Outside a frame nothing extra loads.
 
 - `app.js` loads the [structured content preview SDK](https://github.com/adobe/da-nx/blob/main/docs/sc-preview-sdk.md)
-  only when framed, and trusts `https://da.live` and the aem-apps live preview extension.
+  only when framed, and trusts `https://da.live`, da-live branch previews and the aem-apps
+  live preview extension.
+- "Edit in Experience Workspace" opens structured content in the `sclive` editor branch
+  (`https://sclive--da-live--adobe.aem.live/form?nx=sclive#/…`) until live preview ships on da.live.
 - Elements carry `data-sc-pointer` (the field they show) and `data-sc-path` (the document), so
   the author can click a field to go to it in the form (Inspect), or type plain text in place (Edit).
 
