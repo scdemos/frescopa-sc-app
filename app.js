@@ -127,12 +127,16 @@ async function tracked(url, kind, label) {
 /* ---------- data ---------- */
 
 let cache = new Map();
+// the unsaved document the structured content editor streams while the app is framed in it
+let draft = null;
 
 // entries live at their page path (/en/offers/x); collections, screens and the profile under /en/data/
 const getEntryPathOk = (path) => /^\/[a-z]{2}\/[a-z0-9][a-z0-9-]*\/[a-z0-9/-]+$/.test(path || '');
 
 /** Fetch one SC document: `{ path, schema, title, data }` or null. */
 function getEntry(path) {
+  // the draft wins everywhere it shows: its own screen, cards, lists and reverse lookups
+  if (draft?.path === path) return Promise.resolve(draft);
   if (cache.has(path)) return cache.get(path); // also the page-mode entries, vetted when cached
   if (!getEntryPathOk(path)) return Promise.resolve(null);
   if (!cache.has(path)) {
@@ -233,6 +237,28 @@ function richText(html) {
   return out;
 }
 
+/** Rich text showing the field at `pointer`. */
+function rich(html, pointer) {
+  const out = richText(html);
+  out.dataset.scPointer = pointer;
+  return out;
+}
+
+/*
+ * Live preview tags: they tell the structured content editor which field an element shows, so an
+ * author can click it to go to that field (Inspect) or type in place (Edit). A field outside any
+ * data-sc-path element belongs to the document open in the editor.
+ */
+/** The element shows the field at `pointer`, a JSON pointer into the document's data. */
+const field = (pointer) => ({ 'data-sc-pointer': pointer });
+/** The element shows another document than the open one, like a card. */
+const record = (entry) => (entry?.path ? { 'data-sc-path': entry.path } : {});
+/** The field among `keys` that holds `value`, for values picked from one of several fields. */
+const fieldOf = (data, value, keys) => {
+  const key = value ? keys.find((k) => data[k] === value) : null;
+  return key ? field(`/${key}`) : {};
+};
+
 const entryLink = (entry) => `#/e${entry.path}`;
 const locale = () => PROFILE.locale || LANG;
 const fmtDate = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString(locale(), { weekday: 'short', month: 'short', day: 'numeric' }) : '');
@@ -287,21 +313,25 @@ const sourceNote = (path, entry) => {
 };
 
 /** An authored call to action; site paths open on the website. */
-function cta(link, primary = true) {
+function cta(link, primary = true, pointer = '') {
   const href = link?.url ? safeHref(link.url) : '';
   if (!href || !link.label) return null;
-  return h('a', { class: primary ? 'cta' : 'cta secondary', href, target: '_blank', rel: 'noopener' }, link.label);
+  return h('a', {
+    class: primary ? 'cta' : 'cta secondary', href, target: '_blank', rel: 'noopener', ...(pointer ? field(`${pointer}/label`) : {}),
+  }, link.label);
 }
 
 /** Detail header: same look as the hero card, but not a link to itself. */
 function header(e) {
   const d = describe(e);
+  const title = e.data.headline || d.title;
+  const text = e.data.intro || d.text;
   const el = h(
     'div',
     { class: 'hero' },
     h('span', { class: 'kicker' }, d.kicker || ''),
-    h('strong', {}, e.data.headline || d.title),
-    h('span', {}, e.data.intro || d.text),
+    h('strong', fieldOf(e.data, title, ['headline', 'title', 'name']), title),
+    h('span', fieldOf(e.data, text, ['intro', 'summary', 'teaser', 'street']), text),
   );
   const src = img(e, e.data.image, 1200);
   if (src) el.style.setProperty('--hero-img', `url("${src.replace(/["\\\n]/g, encodeURIComponent)}")`);
@@ -317,7 +347,7 @@ const COMPONENTS = {
     const d = describe(e);
     const hero = h(
       'a',
-      { class: 'hero', href: entryLink(e) },
+      { class: 'hero', href: entryLink(e), ...record(e) },
       h('span', { class: 'kicker' }, d.kicker || ''),
       h('strong', {}, e.data.headline || d.title),
       h('span', {}, e.data.intro || d.text),
@@ -333,7 +363,7 @@ const COMPONENTS = {
       const src = img(e, e.data.image, 500);
       return h(
         'a',
-        { class: 'card', href: entryLink(e) },
+        { class: 'card', href: entryLink(e), ...record(e) },
         src ? h('img', { src, alt: '', loading: 'lazy' }) : h('div', { class: 'card-art' }),
         h('span', { class: 'kicker' }, d.kicker || ''),
         h('strong', {}, d.title),
@@ -347,7 +377,7 @@ const COMPONENTS = {
       const src = img(e, e.data.image, 200);
       return h(
         'li',
-        {},
+        record(e),
         h(
           'a',
           { href: entryLink(e) },
@@ -359,34 +389,39 @@ const COMPONENTS = {
   },
   tiers([membership]) {
     if (!membership) return null;
-    return h('div', { class: 'tiers' }, (membership.data.tiers || []).map((t) => h(
+    return h('div', { class: 'tiers', ...record(membership) }, (membership.data.tiers || []).map((t, i) => h(
       'article',
       { class: `tier-card${t.badge ? ' featured' : ''}` },
-      t.badge ? h('span', { class: 'badge' }, t.badge) : null,
-      h('h3', {}, t.name),
-      h('p', { class: 'price' }, t.price?.monthly ? `${money(t.price.monthly, t.price.currency)}${LABELS.perMonth}` : LABELS.free),
-      h('p', {}, t.summary),
-      h('ul', {}, (t.perks || []).map((p) => h('li', {}, p))),
+      t.badge ? h('span', { class: 'badge', ...field(`/tiers/${i}/badge`) }, t.badge) : null,
+      h('h3', field(`/tiers/${i}/name`), t.name),
+      h('p', { class: 'price', ...field(`/tiers/${i}/price`) }, t.price?.monthly ? `${money(t.price.monthly, t.price.currency)}${LABELS.perMonth}` : LABELS.free),
+      h('p', field(`/tiers/${i}/summary`), t.summary),
+      h('ul', {}, (t.perks || []).map((p, j) => h('li', field(`/tiers/${i}/perks/${j}`), p))),
     )));
   },
   faq([set]) {
     if (!set) return null;
-    return h('div', { class: 'faq' }, (set.data.topics || []).map((topic) => h(
+    return h('div', { class: 'faq', ...record(set) }, (set.data.topics || []).map((topic, i) => h(
       'section',
       {},
-      h('h3', {}, topic.title),
-      (topic.questions || []).map((q) => h('details', {}, h('summary', {}, q.question), richText(q.answer))),
+      h('h3', field(`/topics/${i}/title`), topic.title),
+      (topic.questions || []).map((q, j) => h(
+        'details',
+        {},
+        h('summary', field(`/topics/${i}/questions/${j}/question`), q.question),
+        rich(q.answer, `/topics/${i}/questions/${j}/answer`),
+      )),
     )));
   },
   updates([feed], limit) {
     if (!feed) return null;
-    return h('ol', { class: 'updates' }, (feed.data.updates || []).slice(0, limit || 99).map((u) => h(
+    return h('ol', { class: 'updates', ...record(feed) }, (feed.data.updates || []).slice(0, limit || 99).map((u, i) => h(
       'li',
       {},
       h('span', { class: 'kicker' }, `${u.category} · ${fmtDate(u.date)}`),
-      h('strong', {}, u.title),
-      h('p', {}, u.text),
-      cta(u.link, false),
+      h('strong', field(`/updates/${i}/title`), u.title),
+      h('p', field(`/updates/${i}/text`), u.text),
+      cta(u.link, false, `/updates/${i}/link`),
     )));
   },
 };
@@ -412,17 +447,28 @@ const DETAILS = {
     const d = e.data;
     return [
       header(e),
-      h('p', { class: 'actions' }, cta(d.cta) || cta(d.destination ? { label: d.price?.label || d.title, url: d.destination } : null), cta(d.secondaryCta, false)),
-      d.glance ? h('section', {}, h('h2', {}, d.glance.title), h('dl', { class: 'glance' }, d.glance.rows.map((r) => [h('dt', {}, r.label), h('dd', {}, r.value)]))) : null,
+      h('p', { class: 'actions' }, cta(d.cta, true, '/cta') || cta(d.destination ? { label: d.price?.label || d.title, url: d.destination } : null), cta(d.secondaryCta, false, '/secondaryCta')),
+      d.glance ? h(
+        'section',
+        {},
+        h('h2', field('/glance/title'), d.glance.title),
+        h('dl', { class: 'glance' }, d.glance.rows.map((r, i) => [h('dt', field(`/glance/rows/${i}/label`), r.label), h('dd', field(`/glance/rows/${i}/value`), r.value)])),
+      ) : null,
       d.highlights ? h(
         'section',
         {},
-        h('h2', {}, d.highlights.title),
-        h('div', { class: 'features' }, d.highlights.items.map((i) => h('article', {}, h('strong', {}, i.title), h('p', {}, i.text), cta(i.link, false)))),
+        h('h2', field('/highlights/title'), d.highlights.title),
+        h('div', { class: 'features' }, d.highlights.items.map((item, i) => h(
+          'article',
+          {},
+          h('strong', field(`/highlights/items/${i}/title`), item.title),
+          h('p', field(`/highlights/items/${i}/text`), item.text),
+          cta(item.link, false, `/highlights/items/${i}/link`),
+        ))),
       ) : null,
-      d.comparison ? h('section', {}, h('h2', {}, d.comparison.title), table(d.comparison.columns, d.comparison.rows, d.comparison.caption)) : null,
-      d.faqs?.length ? h('section', { class: 'faq' }, d.faqs.map((q) => h('details', {}, h('summary', {}, q.question), richText(q.answer)))) : null,
-      d.terms ? h('p', { class: 'terms' }, d.terms) : null,
+      d.comparison ? h('section', field('/comparison'), h('h2', field('/comparison/title'), d.comparison.title), table(d.comparison.columns, d.comparison.rows, d.comparison.caption)) : null,
+      d.faqs?.length ? h('section', { class: 'faq' }, d.faqs.map((q, i) => h('details', {}, h('summary', field(`/faqs/${i}/question`), q.question), rich(q.answer, `/faqs/${i}/answer`)))) : null,
+      d.terms ? h('p', { class: 'terms', ...field('/terms') }, d.terms) : null,
     ];
   },
   async event(e) {
@@ -431,30 +477,41 @@ const DETAILS = {
     const venue = ref ? await getEntry(ref) : null;
     return [
       header(e),
-      h('p', { class: 'actions' }, cta(d.cta)),
+      h('p', { class: 'actions' }, cta(d.cta, true, '/cta')),
       h(
         'dl',
         { class: 'glance' },
         h('dt', {}, LABELS.when),
-        h('dd', {}, `${fmtDate(d.date)} · ${fmtTime(d.time)}${d.endTime ? `–${fmtTime(d.endTime)}` : ''}`),
+        h('dd', field('/date'), `${fmtDate(d.date)} · ${fmtTime(d.time)}${d.endTime ? `–${fmtTime(d.endTime)}` : ''}`),
         h('dt', {}, LABELS.where),
-        h('dd', {}, venue ? h('a', { href: entryLink(venue) }, `${venue.data.name}, ${venue.data.city}`) : LABELS.online),
+        h('dd', field(d.house && !d.location ? '/house' : '/location'), venue ? h('a', { href: entryLink(venue), ...record(venue) }, `${venue.data.name}, ${venue.data.city}`) : LABELS.online),
       ),
-      d.details ? richText(d.details) : null,
-      d.agenda?.length ? h('section', {}, h('h2', {}, LABELS.agenda), h('ol', { class: 'updates' }, d.agenda.map((a) => h('li', {}, h('span', { class: 'kicker' }, fmtTime(a.time)), h('strong', {}, a.title), h('p', {}, a.text))))) : null,
-      d.hosts?.length ? h('section', {}, h('h2', {}, LABELS.hosts), h('ul', { class: 'hosts' }, d.hosts.map((p) => h('li', {}, h('strong', {}, p.name), h('span', { class: 'role' }, p.role))))) : null,
-      d.goodToKnow?.length ? h('section', {}, h('h2', {}, LABELS.goodToKnow), h('ul', {}, d.goodToKnow.map((g) => h('li', {}, g)))) : null,
+      d.details ? rich(d.details, '/details') : null,
+      d.agenda?.length ? h('section', {}, h('h2', {}, LABELS.agenda), h('ol', { class: 'updates' }, d.agenda.map((a, i) => h(
+        'li',
+        {},
+        h('span', { class: 'kicker', ...field(`/agenda/${i}/time`) }, fmtTime(a.time)),
+        h('strong', field(`/agenda/${i}/title`), a.title),
+        h('p', field(`/agenda/${i}/text`), a.text),
+      )))) : null,
+      d.hosts?.length ? h('section', {}, h('h2', {}, LABELS.hosts), h('ul', { class: 'hosts' }, d.hosts.map((p, i) => h(
+        'li',
+        {},
+        h('strong', field(`/hosts/${i}/name`), p.name),
+        h('span', { class: 'role', ...field(`/hosts/${i}/role`) }, p.role),
+      )))) : null,
+      d.goodToKnow?.length ? h('section', {}, h('h2', {}, LABELS.goodToKnow), h('ul', {}, d.goodToKnow.map((g, i) => h('li', field(`/goodToKnow/${i}`), g)))) : null,
     ];
   },
   async story(e) {
     const d = e.data;
     return [
-      img(e, d.image) ? h('img', { class: 'cover', src: img(e, d.image, 1200), alt: d.image.alt || '' }) : null,
-      h('p', { class: 'kicker' }, [d.category, d.readingTime ? `${d.readingTime} ${LABELS.minRead}` : ''].filter(Boolean).join(' · ')),
-      h('h1', {}, d.title),
-      h('p', { class: 'byline' }, [d.author?.name, fmtDate(d.date)].filter(Boolean).join(' · ')),
-      richText(d.body),
-      h('p', { class: 'actions' }, cta(d.cta)),
+      img(e, d.image) ? h('img', { class: 'cover', src: img(e, d.image, 1200), alt: d.image.alt || '', ...field('/image') }) : null,
+      h('p', { class: 'kicker', ...field('/category') }, [d.category, d.readingTime ? `${d.readingTime} ${LABELS.minRead}` : ''].filter(Boolean).join(' · ')),
+      h('h1', field('/title'), d.title),
+      h('p', { class: 'byline', ...field('/author') }, [d.author?.name, fmtDate(d.date)].filter(Boolean).join(' · ')),
+      rich(d.body, '/body'),
+      h('p', { class: 'actions' }, cta(d.cta, true, '/cta')),
     ];
   },
   async location(e) {
@@ -465,14 +522,16 @@ const DETAILS = {
         .filter((ev) => ev.schema === 'event' && ev.data.location === e.path);
     const src = img(e, d.image, 1200);
     return [
-      src ? h('img', { class: 'cover', src, alt: d.image.alt || '' }) : null,
-      h('p', { class: 'kicker' }, [d.neighbourhood, d.city].filter(Boolean).join(' · ')),
-      h('h1', {}, d.name),
-      h('p', {}, [d.street, place(d)].filter(Boolean).join(', ')),
-      d.hours ? h('p', {}, d.hours) : null,
-      d.summary ? h('p', {}, d.summary) : null,
-      h('p', { class: 'actions' }, cta(d.booking), d.phone ? cta({ label: d.phone, url: `tel:${d.phone.replace(/[^+\d]/g, '')}` }, false) : null),
-      h('ul', { class: 'chips' }, (d.services || []).map((s) => h('li', {}, s))),
+      src ? h('img', { class: 'cover', src, alt: d.image.alt || '', ...field('/image') }) : null,
+      h('p', { class: 'kicker', ...field(d.neighbourhood ? '/neighbourhood' : '/city') }, [d.neighbourhood, d.city].filter(Boolean).join(' · ')),
+      h('h1', field('/name'), d.name),
+      h('p', field('/street'), [d.street, place(d)].filter(Boolean).join(', ')),
+      d.hours ? h('p', field('/hours'), d.hours) : null,
+      d.summary ? h('p', field('/summary'), d.summary) : null,
+      h('p', { class: 'actions' }, cta(d.booking, true, '/booking'), d.phone ? h('a', {
+        class: 'cta secondary', href: `tel:${d.phone.replace(/[^+\d]/g, '')}`, target: '_blank', rel: 'noopener', ...field('/phone'),
+      }, d.phone) : null),
+      h('ul', { class: 'chips' }, (d.services || []).map((s, i) => h('li', field(`/services/${i}`), s))),
       d.geo ? h('p', {}, h('a', { href: `https://www.google.com/maps/search/?api=1&query=${d.geo.latitude},${d.geo.longitude}`, target: '_blank', rel: 'noopener' }, LABELS.directions)) : null,
       ...(PROFILE.features?.events === false ? [] : [
         h('h2', {}, LABELS.whatsOn),
@@ -484,11 +543,11 @@ const DETAILS = {
   /** Any other type: header, its long text and call to action, so new types work without code. */
   async generic(e) {
     const d = e.data;
-    const long = ['body', 'details', 'description', 'text'].map((k) => d[k]).find((v) => typeof v === 'string');
+    const key = ['body', 'details', 'description', 'text'].find((k) => typeof d[k] === 'string');
     return [
       header(e),
-      h('p', { class: 'actions' }, cta(d.cta) || cta(d.booking), cta(d.secondaryCta, false)),
-      long ? richText(long) : null,
+      h('p', { class: 'actions' }, cta(d.cta, true, '/cta') || cta(d.booking, true, '/booking'), cta(d.secondaryCta, false, '/secondaryCta')),
+      key ? rich(d[key], `/${key}`) : null,
     ];
   },
 };
@@ -502,17 +561,22 @@ async function renderScreen(tab) {
   const path = tab.screen;
   const screen = await getEntry(path);
   if (!screen) return [h('p', {}, LABELS.error)];
-  const sections = await Promise.all((screen.data.sections || []).map(async (s) => {
+  const sections = await Promise.all((screen.data.sections || []).map(async (s, i) => {
     const component = COMPONENTS[s.component];
     if (!component || (s.component === 'tiers' && PROFILE.features?.loyalty === false)) return null;
     const entries = await resolveSource(s.source);
     const list = s.limit && !['updates'].includes(s.component) ? entries.slice(0, s.limit) : entries;
     const body = component(list, s.limit);
-    return body ? h('section', { class: `section ${s.component}-section` }, s.title ? h('h2', {}, s.title) : null, body) : null;
+    return body ? h(
+      'section',
+      { class: `section ${s.component}-section`, ...(screen.synthetic ? {} : field(`/sections/${i}`)) },
+      s.title ? h('h2', field(`/sections/${i}/title`), s.title) : null,
+      body,
+    ) : null;
   }));
   return [
-    screen.data.greeting ? h('p', { class: 'greeting' }, screen.data.greeting) : null,
-    h('h1', { class: 'screen-title' }, screen.data.title),
+    screen.data.greeting ? h('p', { class: 'greeting', ...field('/greeting') }, screen.data.greeting) : null,
+    h('h1', { class: 'screen-title', ...field('/title') }, screen.data.title),
     ...sections,
     sourceNote(path, screen),
   ];
@@ -531,7 +595,11 @@ async function renderEntry(path) {
 
 let generation = 0;
 
-async function route() {
+/**
+ * Render the screen or entry the hash names. A live render (a new draft from the editor) keeps
+ * the scroll position and focus, and shows no loading state in between.
+ */
+async function route({ live = false } = {}) {
   generation += 1;
   const mine = generation;
   const hash = window.location.hash.slice(1);
@@ -539,10 +607,19 @@ async function route() {
   // the tab in the hash, or the first tab when the hash names none this site has
   const tab = isEntry ? null : (TABS.find((t) => `/${t.id}` === hash) || TABS[0]);
   document.querySelectorAll('.tabs a').forEach((a) => a.toggleAttribute('aria-current', a.dataset.tab === tab?.id));
-  view.replaceChildren(h('p', { class: 'loading' }, LABELS.loading));
+  if (!live) view.replaceChildren(h('p', { class: 'loading' }, LABELS.loading));
   const nodes = isEntry ? await renderEntry(hash.slice(2)) : await renderScreen(tab);
   if (mine !== generation) return; // a newer navigation, refresh or tier switch won
-  view.replaceChildren(...nodes.filter(Boolean));
+  // the fields belong to the document this view shows, which may not be the one open in the editor
+  const path = isEntry ? hash.slice(2) : tab.screen;
+  const shown = nodes.filter(Boolean);
+  shown.forEach((n) => (n.hasAttribute('data-sc-path') ? null : n.setAttribute('data-sc-path', path)));
+  const { scrollTop } = view;
+  view.replaceChildren(...shown);
+  if (live) {
+    view.scrollTop = scrollTop;
+    return;
+  }
   view.scrollTop = 0;
   view.focus({ preventScroll: true });
 }
@@ -711,7 +788,36 @@ document.querySelector('.refresh').addEventListener('click', () => {
   requestList?.replaceChildren();
   buildTabs().then(route);
 });
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => route());
+
+/*
+ * Live preview: framed in the structured content editor, the app shows the document being
+ * edited, unsaved changes included, wherever that document appears. Outside a frame, or when no
+ * trusted editor answers, nothing loads and the app reads published content only.
+ */
+const PREVIEW_SDK = 'https://sclive--da-nx--adobe.aem.live/nx/public/sc-preview/v1/index.js';
+const PREVIEW_HOSTS = [
+  'https://da.live',
+  /^https:\/\/[a-z0-9-]+--aem-apps--adobe-rnd\.aem\.(page|live)$/, // the live preview extension
+];
+
+async function connectPreview() {
+  const { connect } = await import(PREVIEW_SDK);
+  const preview = await connect({ hosts: PREVIEW_HOSTS });
+  if (!preview) return;
+  preview.onRecord(async (data, { path, schema }) => {
+    if (!data) throw new Error('No data to show');
+    draft = {
+      path, schema, title: data.title || data.name || '', data,
+    };
+    // the profile and the tab screens also name the tabs, colours and labels
+    if (path === PROFILE_PATH || TABS.some((t) => t.screen === path)) await buildTabs();
+    await route({ live: true });
+  });
+  preview.enableSelection({ root: view });
+}
+
+if (window.parent !== window) connectPreview().catch(() => { /* the app works without the editor */ });
 
 /* the network panel: shown by default; ?network=off or the toggle hides it, and the choice is remembered */
 const networkToggle = document.getElementById('network-toggle');
