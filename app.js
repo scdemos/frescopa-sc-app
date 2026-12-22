@@ -6,7 +6,8 @@
  * - Detail views render entries (offer, event, story, house) from the same JSON the
  *   website renders through JSON2HTML, at the same path: /en/offers/x is the page and
  *   /en/offers/x.json the entry.
- * - Reverse lookups ("events at this house") use the Structured Content query index.
+ * - A location's events come from the events collection, its offers from a GraphQL query on the
+ *   Structured Content query index.
  */
 
 /*
@@ -18,8 +19,8 @@ const params = new URLSearchParams(window.location.search);
 const DEFAULT_SITE = 'scdemos/demo-sc';
 // only demo orgs: a ?site link can't point the app at someone else's content and styles
 const ORGS = ['scdemos'];
-// a bare ?site=sc-clone-test means scdemos/sc-clone-test, as in frescopa-app
-const siteParam = params.get('site') || '';
+// a bare ?site=sc-clone-test means scdemos/sc-clone-test, as in frescopa-app; a leading slash is fine
+const siteParam = (params.get('site') || '').replace(/^\//, '');
 const requested = /^([a-z0-9-]+)\/([a-z0-9-]+)$/.exec(/^[a-z0-9-]+$/.test(siteParam) ? `${ORGS[0]}/${siteParam}` : siteParam);
 const [ORG, SITE] = (requested && ORGS.includes(requested[1]) ? requested[0] : DEFAULT_SITE).split('/');
 const LANG = /^[a-z]{2}$/.test(params.get('locale') || '') ? params.get('locale') : 'en';
@@ -40,6 +41,8 @@ const DEFAULT_LABELS = {
   error: 'This content could not be loaded.',
   back: 'Back',
   whatsOn: 'What’s on here',
+  offersHere: 'Offers here',
+  offersNote: 'Offers for this city, found with GraphQL in the Structured Content query index',
   nothingOn: 'Nothing scheduled here yet.',
   where: 'Where',
   when: 'When',
@@ -61,6 +64,7 @@ let LABELS = { ...DEFAULT_LABELS };
 
 let tier = params.get('tier') === 'live' ? 'live' : 'preview';
 const origin = () => `https://main--${SITE}--${ORG}.aem.${tier === 'live' ? 'live' : 'page'}`;
+const queryUrl = () => `https://sc-api.aem.services/${tier}/${ORG}/${SITE}/query.json`;
 const editUrl = (path) => `https://da.live/form#/${ORG}/${SITE}${path}`;
 
 /* ---------- network panel ---------- */
@@ -101,16 +105,16 @@ function logRequest({
 }
 
 /** fetch + JSON, timed and logged to the panel. Returns parsed JSON or null. */
-async function tracked(url, kind, label) {
+async function tracked(url, kind, label, timeout) {
   const t0 = performance.now();
   let status = 0;
   let text = '';
   try {
-    const resp = await fetch(url, { cache: 'no-store' });
+    const resp = await fetch(url, { cache: 'no-store', signal: timeout ? AbortSignal.timeout(timeout) : undefined });
     status = resp.status;
     text = await resp.text();
   } catch {
-    /* network error: logged with status 0 */
+    /* network error or timeout: logged with status 0 */
   }
   let json = null;
   try {
@@ -153,6 +157,23 @@ async function resolveSource(path) {
   if (entry.schema !== 'collection') return [entry];
   const items = await Promise.all((entry.data.items || []).map(getEntry));
   return items.filter(Boolean);
+}
+
+/**
+ * The entries that match a query, found with GraphQL in one request. The index also holds rendered
+ * pages, which have no `data`: they're left out, as are other languages' entries. Returns [] when the
+ * query fails or takes over 5 seconds, so a page never waits long for it.
+ * See https://www.aem.live/docs/ew/developing/structured-content-api
+ */
+async function query(q) {
+  const graphql = `{ results(q: ${JSON.stringify(q)}) { data { path metadata data } } }`;
+  const json = await tracked(`${queryUrl()}?q=${encodeURIComponent(graphql)}`, 'GraphQL', q, 5000);
+  const rows = json?.data?.results?.data ?? json?.data;
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => row.data && getEntryPathOk(row.path) && row.path.startsWith(`/${LANG}/`))
+    .map((row) => ({
+      path: row.path, schema: row.metadata?.schemaName, title: row.metadata?.title, data: row.data,
+    }));
 }
 
 /** `./media_x.jpg#width=..` relative to the entry → optimized absolute URL. */
@@ -460,9 +481,13 @@ const DETAILS = {
   async location(e) {
     const d = e.data;
     // reverse lookup: the events in the events collection that point at this location
-    const events = PROFILE.features?.events === false ? []
-      : (await resolveSource(`/${LANG}/data/collections/events`))
-        .filter((ev) => ev.schema === 'event' && ev.data.location === e.path);
+    // and the offers that name this city and haven't ended; no section when there are none
+    const [eventEntries, cityOffers] = await Promise.all([
+      PROFILE.features?.events === false ? [] : resolveSource(`/${LANG}/data/collections/events`),
+      d.city ? query(`schemaName:offer eyebrow:${JSON.stringify(d.city)}`) : [],
+    ]);
+    const events = eventEntries.filter((ev) => ev.schema === 'event' && ev.data.location === e.path);
+    const offers = cityOffers.filter((o) => !(new Date(o.data.end).getTime() < Date.now()));
     const src = img(e, d.image, 1200);
     return [
       src ? h('img', { class: 'cover', src, alt: d.image.alt || '' }) : null,
@@ -479,6 +504,11 @@ const DETAILS = {
         events.length ? COMPONENTS.list(events.sort((a, b) => String(a.data.date).localeCompare(String(b.data.date)))) : h('p', {}, LABELS.nothingOn),
         h('p', { class: 'source' }, LABELS.queryNote),
       ]),
+      ...(offers.length ? [
+        h('h2', {}, LABELS.offersHere),
+        COMPONENTS.list(offers),
+        h('p', { class: 'source' }, LABELS.offersNote),
+      ] : []),
     ];
   },
   /** Any other type: header, its long text and call to action, so new types work without code. */
