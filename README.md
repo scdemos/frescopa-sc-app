@@ -14,7 +14,7 @@ npm start            # serves this folder on http://localhost:4400/
 
 | Parameter | Default | |
 |---|---|---|
-| `site` | `scdemos/demo-sc` | `<org>/<site>` of any site cloned from the base. Only the `scdemos` org is accepted. |
+| `site` | `scdemos/demo-sc` | `<org>/<site>` of any site cloned from the base. Only the `scdemos` org is accepted. `<site>` alone and `/<org>/<site>` work too. |
 | `tier` | `preview` | `live` reads published content. The Preview/Live button switches too. |
 | `locale` | `en` | The language folder to read from. |
 | `network` | `on` | `off` hides the network panel on wide screens. The *Network requests* checkbox top right does the same, and the browser remembers the choice. |
@@ -32,7 +32,8 @@ content: nothing in the app names a brand.
 | What each tab shows | the `screen` document the tab names, like `/en/data/app/home` |
 | Hero, carousel and list cards | entries (`/en/offers/…`, `/en/events/…`) and collections under `/en/data/collections/` |
 | Offer, event, story and location screens | the entry itself, like `/en/offers/member-week` (the website renders the same entry at that path). Other types get a generic screen. |
-| "What's on here" on a location | the SC query index (GraphQL): `schemaName:event location:"<location path>"` |
+| "What's on here" on a location | the events collection, filtered by the event's `location`. Hidden when the profile's `features.events` is false |
+| "Offers here" on a location | the SC query index, with GraphQL: `schemaName:offer eyebrow:"<city>"`. Offers that have ended are left out. Hidden when nothing matches |
 | Tiers, FAQ, What's new | `/en/data/membership`, `/en/data/support-faq`, `/en/data/whats-new`. Tiers are hidden when the profile's `features.loyalty` is false. |
 
 Each `screen` section has a `component` (`hero`, `carousel`, `list`, `tiers`, `faq`, `updates`),
@@ -42,5 +43,14 @@ and the request panel (screens 900px and wider) shows every call and the JSON th
 
 Data comes from `https://main--<site>--<org>.aem.{page|live}/<path>.json`, which allows
 cross-origin reads. A location's "What's on" list is the events collection filtered by the
-event's `location` reference, the same way the website does it. Rich text goes through an allowlist sanitizer; profile colours must be hex values and
+event's `location` reference, the same way the website does it.
+
+A location's offers come from the
+[Structured Content API](https://www.aem.live/docs/ew/developing/structured-content-api) at
+`https://sc-api.aem.services/{preview|live}/<org>/<site>/query.json`, so an offer shows up without
+anyone editing a list. The index doesn't follow edits: reindex an entry after you change it, and
+if "Offers here" is missing, put the entries back in the index with
+`node tools/sc-setup/sc-setup.mjs --org scdemos --site <site> --steps index,verify` from the site repo.
+
+Rich text goes through an allowlist sanitizer; profile colours must be hex values and
 font stylesheets come from the site itself or Google Fonts, Typekit or Bunny Fonts.
